@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: live-train-tracker
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python server.py
+    envVars:
+      - key: RAILRADAR_API_KEY
+        sync: false

@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live Train Tracker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b6bcb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Train Tracker">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="claude:search" content="A Mumbai local train timetable tracker for the Vasai Road to Diva MEMU shuttle and the Dombivli to Boisar first morning train. It shows a live countdown to the next departure, an on-the-way progress bar and a journey-done state. Similar to m-Indicator.">
+<style>
+:root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--text:#16202a;--muted:#5d6b7a;--accent:#0b6bcb;--line:#e2e6ea}
+@media (prefers-color-scheme:dark){:root{--bg:#12171c;--card:#1c242c;--text:#e8edf2;--muted:#9aa8b6;--accent:#5aa9ff;--line:#2c3742}}
+*{box-sizing:border-box}
+body{padding-top:calc(16px + env(safe-area-inset-top,0px));padding-bottom:calc(16px + env(safe-area-inset-bottom,0px))}
+details{display:block} label.muted{display:block}
+body{margin:0;padding:16px;background:var(--bg);color:var(--text);font-family:system-ui,sans-serif;max-width:560px;margin-inline:auto}
+h1{font-size:1.2rem;margin:4px 0 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.muted{color:var(--muted);font-size:.85rem}
+input{width:100%;padding:10px;margin:4px 0 10px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:1rem}
+button{padding:10px 14px;border-radius:9px;border:0;background:var(--accent);color:#fff;font-size:.95rem;margin:3px 4px 3px 0}
+button.alt{background:var(--card);color:var(--text);border:1px solid var(--line)}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.kv:last-child{border:0}.kv b{text-align:right;word-break:break-word}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+.tabs button{flex:1;margin:0;padding:10px 4px;font-size:.8rem;background:var(--card);color:var(--text);border:1px solid var(--line)}
+.tabs button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.big{font-size:2.2rem;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+.row{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);gap:8px}
+.row:last-child{border:0}.row.past{opacity:.45}.row.next{font-weight:600}
+.tl{padding:7px 0 7px 12px;border-left:3px solid var(--line);margin-left:4px}
+.tl.cur{border-left-color:var(--accent);font-weight:600}
+.ev{padding:6px 0;border-bottom:1px solid var(--line);font-size:.9rem}
+pre{white-space:pre-wrap;word-break:break-word;font-size:.75rem} @media(max-width:420px){body{padding:12px}.tabs{gap:4px}.tabs button{font-size:.7rem}.big{font-size:1.9rem}button{padding:9px 10px}}
+</style>
+</head>
+<body>
+<h1>🚆 Live Train Tracker</h1>
+
+<div class="tabs"><button id="t0" class="on">Vasai Road → Diva</button><button id="t1">Diva → Vasai Road</button><button id="t2">Dombivli → Boisar</button></div>
+<div class="card">
+  <div class="muted">Next train <span id="nt"></span></div>
+  <div class="big" id="cd">--:--:--</div>
+  <div class="muted" id="nd"></div>
+</div>
+<div class="card" id="list"></div>
+
+<div class="card">
+  <div class="muted">Pick a train or type a number</div>
+  <div id="quick"></div>
+  <input id="num" inputmode="numeric" placeholder="Train number, e.g. 61007" maxlength="5">
+  <button id="go">Check live status</button>
+  <label class="muted"><input type="checkbox" id="auto" style="width:auto;margin:0 6px 0 0">Auto-refresh every 2 hours (helps protect the free quota)</label>
+  <div class="muted" id="upd"></div>
+  <div class="muted" id="apiHealth" style="margin-top:6px">Checking API connection…</div>
+</div>
+
+<div class="card" id="mine" style="display:none">
+  <div class="muted" id="mt"></div>
+  <div class="big" id="mc">--:--:--</div>
+  <div class="muted" id="mn"></div>
+  <div style="height:6px;background:var(--line);border-radius:3px;margin-top:10px"><div id="pf" style="height:100%;width:0;background:var(--accent);border-radius:3px"></div></div>
+</div>
+<div class="card" id="trk" style="display:none"></div>
+<div class="card" id="out"><span class="muted">Status will appear here.</span></div>
+
+<details class="card" open>
+  <summary>API setup</summary>
+  <p class="muted">This tracker uses the RailRadar free API through the included Python backend. Keep your API key in the backend environment variable; do not paste it into this HTML file.</p>
+  <p><a href="https://railradar.in/docs/quickstart" target="_blank" rel="noopener">Get a free RailRadar API key</a></p>
+  <p class="muted">After setting RAILRADAR_API_KEY and starting server.py, open this page using the server address (not by double-clicking the HTML file).</p>
+</details>
+
+<details class="card"><summary>Raw response (for debugging)</summary><pre id="raw"></pre></details>
+
+<script>
+var trains=["61003","71081","61005","61007","71085","61004","61006","71086"];
+var $=function(i){return document.getElementById(i)};
+function ls(k,v){try{if(v===undefined)return localStorage.getItem(k)||"";localStorage.setItem(k,v)}catch(e){return ""}}
+$("num").value=ls("num");
+trains.forEach(function(t){var b=document.createElement("button");b.className="alt";b.textContent=t;b.onclick=function(){$("num").value=t;check()};$("quick").appendChild(b)});
+function flat(o,p,out){
+  if(out.length>40)return out;
+  if(o&&typeof o==="object"){
+    if(Array.isArray(o)){if(o.length&&typeof o[0]!=="object")out.push([p,o.slice(0,5).join(", ")]);else o.slice(0,1).forEach(function(x){flat(x,p,out)})}
+    else Object.keys(o).forEach(function(k){flat(o[k],p?p+" › "+k:k,out)});
+  }else if(o!==null&&o!==""&&o!==undefined)out.push([p,String(o)]);
+  return out;
+}
+function check(){
+  var n=$("num").value.trim();ls("num",n);sel=n;render();
+  if(!/^[0-9A-Za-z _\/-]{1,20}$/.test(n)){$("out").textContent="Enter a valid train number.";return}
+  $("out").textContent="Loading live train status…";
+  $("go").disabled=true;
+  fetch("/api/live?train="+encodeURIComponent(n),{cache:"no-store"})
+  .then(function(r){return r.json().then(function(j){return{ok:r.ok,status:r.status,data:j}})})
+  .then(function(r){
+    $("raw").textContent=JSON.stringify(r.data,null,2).slice(0,12000);
+    if(!r.ok){
+      var msg=(r.data&&r.data.error)||("API request failed (HTTP "+r.status+")");
+      if(r.status===401||r.status===403)msg="API key missing or rejected. Set RAILRADAR_API_KEY in the terminal, then restart server.py.";
+      if(r.status===404)msg="This train number was not found by the API. Confirm the number or try another supported train.";
+      if(r.status===422)msg="This train may not be scheduled to run today.";
+      if(r.status===429)msg="Free API quota or rate limit reached. Check your RailRadar dashboard.";
+      $("out").textContent=msg;$("auto").checked=false;clearInterval(timer);return;
+    }
+    var j=r.data||{};track(j,n);
+    var d=j.data||j;
+    var rows=[];
+    function add(label,value){if(value!==undefined&&value!==null&&value!=="")rows.push([label,String(value)])}
+    add("Train",d.trainName||((d.train||{}).name));
+    add("Running status",d.status);
+    add("Current station",(d.currentLocation||{}).stationName||d.currentStation||d.current_station);
+    add("Location status",(d.currentLocation||{}).status);
+    add("Delay",d.delayMinutes!==undefined?d.delayMinutes+" min":null);
+    add("Next station / halt",(d.nextHalt||{}).stationName);
+    add("Next halt ETA",(d.nextHalt||{}).expectedArrival||(d.nextHalt||{}).eta||d.eta);
+    add("Speed",(d.currentLocation||{}).speedKmh!==undefined?(d.currentLocation.speedKmh+" km/h"):null);
+    add("Tracking mode",d.trackingMode);
+    add("Data updated",d.lastUpdatedAt||((j.meta||{}).timestamp));
+    $("out").innerHTML='<strong>Live API result</strong>'+rows.map(function(x){return '<div class="kv"><span class="muted">'+esc(x[0])+'</span><b>'+esc(x[1])+'</b></div>'}).join("");
+    if(!rows.length)$("out").textContent="The API responded, but no familiar live fields were returned. See Raw response.";
+    $("upd").textContent="Checked "+new Date().toLocaleTimeString()+" · API calls are counted against your free monthly quota.";
+  })
+  .catch(function(e){$("out").textContent="Could not reach the tracker server. Check your internet connection or try again. Details: "+e.message})
+  .finally(function(){$("go").disabled=false;});
+}
+$("go").onclick=check;
+var timer=null;
+$("auto").onchange=function(){clearInterval(timer);if(this.checked)timer=setInterval(check,7200000)};
+
+var T=[[{n:"61003",t:"09:50",a:"10:50"},{n:"71081",t:"12:50",a:"13:50"},{n:"61005",t:"12:55",a:"13:55"},{n:"61007",t:"15:35",a:"16:35"},{n:"71085",t:"19:15",a:"20:07"}],
+[{n:"61004",t:"11:30",a:"12:30"},{n:"61006",t:"14:33",a:""},{n:"71086",t:"17:55",a:"18:55"}],
+[{n:"61002",t:"05:49",a:"08:20"}]];
+var NAMES=["Vasai Road → Diva","Diva → Vasai Road","Dombivli → Boisar"];
+var dir=0,sel="";
+var lastCur="",lastStat="",lastTrain="",LOG=[];
+function esc(x){return String(x).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function walk(o,cb){if(o&&typeof o==="object"){if(Array.isArray(o))o.forEach(function(x){walk(x,cb)});else{cb(o);Object.keys(o).forEach(function(k){walk(o[k],cb)})}}}
+function track(j,n){
+  var d=j.data||j,loc=d.currentLocation||{},next=d.nextHalt||{},route=Array.isArray(d.route)?d.route:[];
+  var cur=loc.stationName||d.currentStation||d.current_station||"";
+  var stat=d.status||"";
+  if(n!==lastTrain){lastTrain=n;lastCur="";lastStat="";LOG=[]}
+  var t=new Date().toLocaleTimeString("en-GB",{timeZone:"Asia/Kolkata"});
+  if(cur&&cur!==lastCur){LOG.unshift(t+" — "+(lastCur?"Now at ":"Tracking started. Now at ")+cur);lastCur=cur}
+  if(stat&&stat!==lastStat){LOG.unshift(t+" — Status: "+stat);lastStat=stat}
+  var h='<strong>Live journey</strong>';
+  h+='<div class="kv"><span class="muted">Now at</span><b>'+esc(cur||"Not reported")+'</b></div>';
+  if(next.stationName)h+='<div class="kv"><span class="muted">Next halt</span><b>'+esc(next.stationName)+'</b></div>';
+  if(d.delayMinutes!==undefined)h+='<div class="kv"><span class="muted">Delay</span><b>'+esc(d.delayMinutes)+ ' min</b></div>';
+  if(loc.speedKmh!==undefined)h+='<div class="kv"><span class="muted">Speed</span><b>'+esc(loc.speedKmh)+' km/h</b></div>';
+  if(d.isLive===false)h+='<p class="muted">The provider says this result is not currently live; treat it as an estimate.</p>';
+  if(route.length){h+='<div class="muted" style="margin-top:10px">Route stations</div>';route.slice(0,35).forEach(function(x){var nm=x.stationName||x.name||x.station||"";if(!nm)return;var active=cur&&nm.toLowerCase()===cur.toLowerCase();var tm=x.expectedArrival||x.scheduledArrival||x.expectedDeparture||x.scheduledDeparture||"";h+='<div class="tl'+(active?' cur':'')+'">'+(active?'🚆 ':'')+esc(nm)+(tm?' <span class="muted">'+esc(tm)+'</span>':'')+'</div>'})}
+  if(LOG.length){h+='<div class="muted" style="margin-top:10px">Tracking history (this page session)</div>';LOG.slice(0,10).forEach(function(x){h+='<div class="ev">'+esc(x)+'</div>'})}
+  $("trk").innerHTML=h;$("trk").style.display="block";
+}
+function checkApiHealth(){fetch('/api/health',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){$("apiHealth").textContent=j.apiKeyConfigured?'Backend connected · API key configured':'Backend connected · API key not configured yet';}).catch(function(){$("apiHealth").textContent='Tracker server not connected. Check internet or reload the page.';});}
+
+function ist(){var o={};new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).formatToParts(new Date()).forEach(function(x){o[x.type]=x.value});return(+o.hour%24)*3600+ +o.minute*60+ +o.second}
+function sec(t){var a=t.split(":");return+a[0]*3600+ +a[1]*60}
+function pad(n){return String(n).padStart(2,"0")}
+function render(){
+  var now=ist(),L=T[dir],nx=-1,i;
+  for(i=0;i<L.length;i++){if(sec(L[i].t)>now){nx=i;break}}
+  $("list").innerHTML=L.map(function(x,i){return'<div class="row '+(sec(x.t)<=now?"past":i===nx?"next":"")+'"><span>'+x.t+' <span class="muted">'+x.n+(x.a?' · arr '+x.a:'')+'</span></span><button data-n="'+x.n+'">Live</button></div>'}).join("");
+  var b=$("list").querySelectorAll("button");
+  for(i=0;i<b.length;i++)b[i].onclick=function(){$("num").value=this.getAttribute("data-n");check();$("out").scrollIntoView()};
+  mine(now);
+  if(nx<0){$("cd").textContent="Done";$("nt").textContent="";$("nd").textContent="No more trains today. First tomorrow: "+L[0].t+" ("+L[0].n+")"}
+  else{var d=sec(L[nx].t)-now;$("cd").textContent=pad(Math.floor(d/3600))+":"+pad(Math.floor(d%3600/60))+":"+pad(d%60);$("nt").textContent="("+L[nx].n+")";$("nd").textContent="Departs "+L[nx].t+(L[nx].a?", arrives "+L[nx].a:"")}
+}
+function mine(now){
+  var c=$("mine");
+  if(!sel){c.style.display="none";return}
+  var f=null,d2="";
+  T.forEach(function(L,k){L.forEach(function(x){if(x.n===sel){f=x;d2=NAMES[k]}})});
+  c.style.display="block";$("pf").style.width="0%";
+  if(!f){$("mt").textContent="Train "+sel;$("mc").textContent="–";$("mn").textContent="This train is not in my timetable list, so I can’t count down. Live status below still works.";return}
+  $("mt").textContent="Your train "+sel+" · "+d2;
+  var d=sec(f.t)-now;
+  if(d>0){$("mc").style.color="";$("mc").textContent=pad(Math.floor(d/3600))+":"+pad(Math.floor(d%3600/60))+":"+pad(d%60);$("mn").textContent="Time left to catch it. Departs "+f.t+(f.a?", arrives "+f.a:"")}
+  else{
+    var ar=f.a?sec(f.a):sec(f.t)+3600,pr=d2.split(" → "),left=ar-now;
+    if(left>0){
+      $("mc").style.color="";
+      $("mc").textContent=pad(Math.floor(left/3600))+":"+pad(Math.floor(left%3600/60))+":"+pad(left%60);
+      $("mt").textContent="Your train "+sel+" · "+d2+" · ON THE WAY";
+      $("mn").textContent="🚆 Left "+pr[0]+" at "+f.t+". Time to reach "+pr[1]+" (about "+(f.a||"1 hr after departure")+", scheduled). Tick auto-refresh to follow its live position.";
+      $("pf").style.width=Math.min(100,(now-sec(f.t))/(ar-sec(f.t))*100)+"%";
+    }else{
+      $("mc").style.color="var(--muted)";$("mc").textContent="Journey done";
+      $("mn").textContent="This train’s journey for today is finished (reached "+pr[1]+" about "+(f.a||"1 hr after "+f.t)+"). Pick another train.";
+      $("pf").style.width="100%";
+    }
+  }
+}
+[0,1,2].forEach(function(k){$("t"+k).onclick=function(){dir=k;[0,1,2].forEach(function(j){$("t"+j).className=j===k?"on":""});render()}});
+render();setInterval(render,1000);checkApiHealth();
+if ('serviceWorker' in navigator) { window.addEventListener('load', function(){ navigator.serviceWorker.register('/sw.js').catch(function(){}); }); }
+</script>
+</body>
+</html>
